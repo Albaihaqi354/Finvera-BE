@@ -1,11 +1,10 @@
 package service
 
 import (
-	"errors"
-
 	"finvera-be/internal/dto"
 	"finvera-be/internal/models"
 	"finvera-be/internal/repository"
+	"finvera-be/pkg/apperrors"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -79,32 +78,32 @@ func (s *transactionService) validateTransactionRequest(
 	// Validate account ownership
 	account, err = s.accountRepo.GetByID(req.AccountID)
 	if err != nil || account.UserID != userID {
-		return nil, nil, nil, errors.New("invalid or unauthorized accountId")
+		return nil, nil, nil, apperrors.NewForbidden("invalid or unauthorized accountId")
 	}
 
 	// Validate category
 	category, err := s.categoryRepo.GetByID(req.CategoryID)
 	if err != nil {
-		return nil, nil, nil, errors.New("invalid categoryId")
+		return nil, nil, nil, apperrors.NewBadRequest("invalid categoryId")
 	}
 	if category.UserID != nil && *category.UserID != userID {
-		return nil, nil, nil, errors.New("unauthorized categoryId")
+		return nil, nil, nil, apperrors.NewForbidden("unauthorized categoryId")
 	}
 
 	// Transfer-specific validation
 	if req.Type == "transfer" {
 		if req.TargetAccountID == nil {
-			return nil, nil, nil, errors.New("targetAccountId is required for transfer transactions")
+			return nil, nil, nil, apperrors.NewBadRequest("targetAccountId is required for transfer transactions")
 		}
 		if *req.TargetAccountID == req.AccountID {
-			return nil, nil, nil, errors.New("target account must be different from source account")
+			return nil, nil, nil, apperrors.NewBadRequest("target account must be different from source account")
 		}
 		targetAccount, err = s.accountRepo.GetByID(*req.TargetAccountID)
 		if err != nil || targetAccount.UserID != userID {
-			return nil, nil, nil, errors.New("invalid or unauthorized targetAccountId")
+			return nil, nil, nil, apperrors.NewForbidden("invalid or unauthorized targetAccountId")
 		}
 	} else if req.TargetAccountID != nil {
-		return nil, nil, nil, errors.New("targetAccountId should only be provided for transfer transactions")
+		return nil, nil, nil, apperrors.NewBadRequest("targetAccountId should only be provided for transfer transactions")
 	}
 
 	// Validate tags ownership
@@ -114,11 +113,11 @@ func (s *transactionService) validateTransactionRequest(
 			return nil, nil, nil, err
 		}
 		if len(foundTags) != len(req.TagIDs) {
-			return nil, nil, nil, errors.New("invalid tagId found")
+			return nil, nil, nil, apperrors.NewBadRequest("invalid tagId found")
 		}
 		for _, tag := range foundTags {
 			if tag.UserID != userID {
-				return nil, nil, nil, errors.New("invalid or unauthorized tagId")
+				return nil, nil, nil, apperrors.NewForbidden("invalid or unauthorized tagId")
 			}
 			tags = append(tags, tag)
 		}
@@ -249,7 +248,7 @@ func (s *transactionService) GetTransactionByID(userID, transactionID uuid.UUID)
 		return nil, err
 	}
 	if transaction.UserID != userID {
-		return nil, errors.New("transaction not found")
+		return nil, apperrors.NewNotFound("transaction not found")
 	}
 	return mapTransactionToResponse(transaction), nil
 }
@@ -260,7 +259,7 @@ func (s *transactionService) UpdateTransaction(userID, transactionID uuid.UUID, 
 		return nil, err
 	}
 	if transaction.UserID != userID {
-		return nil, errors.New("transaction not found")
+		return nil, apperrors.NewNotFound("transaction not found")
 	}
 
 	account, targetAccount, tags, err := s.validateTransactionRequest(userID, req)
@@ -310,7 +309,7 @@ func (s *transactionService) DeleteTransaction(userID, transactionID uuid.UUID) 
 		return err
 	}
 	if transaction.UserID != userID {
-		return errors.New("transaction not found")
+		return apperrors.NewNotFound("transaction not found")
 	}
 
 	db := s.repo.GetDB()

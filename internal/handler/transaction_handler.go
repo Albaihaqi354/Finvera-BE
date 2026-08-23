@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"finvera-be/internal/dto"
 	"finvera-be/internal/repository"
 	"finvera-be/internal/service"
+	"finvera-be/pkg/apperrors"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -42,6 +44,12 @@ func getUserID(c *gin.Context) (uuid.UUID, bool) {
 
 // handleServiceError maps common service layer errors to HTTP status codes.
 func handleServiceError(c *gin.Context, err error) {
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) {
+		c.JSON(appErr.Code, dto.ErrorResponse(appErr.Message))
+		return
+	}
+
 	msg := err.Error()
 	if strings.Contains(msg, "not found") || strings.Contains(msg, "record not found") {
 		c.JSON(http.StatusNotFound, dto.ErrorResponse(msg))
@@ -239,7 +247,7 @@ func (h *TransactionHandler) DeleteTransaction(c *gin.Context) {
 	}
 
 	if err := h.transactionService.DeleteTransaction(userID, transactionID); err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse(err.Error()))
+		handleServiceError(c, err)
 		return
 	}
 
