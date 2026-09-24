@@ -1,6 +1,9 @@
 # Finvera BE - Makefile
 # Helper commands untuk development
 
+GOPATH := $(shell go env GOPATH)
+export PATH := $(GOPATH)/bin:$(PATH)
+
 .PHONY: dev swagger build run tidy
 
 ## dev: Jalankan server dengan Air (hot-reload)

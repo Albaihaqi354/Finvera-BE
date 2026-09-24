@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"finvera-be/internal/dto"
 	"finvera-be/internal/repository"
@@ -134,9 +135,35 @@ func (h *TransactionHandler) GetTransactions(c *gin.Context) {
 		}
 	}
 
+	startDate := strings.TrimSpace(c.Query("startDate"))
+	if startDate == "undefined" || startDate == "null" {
+		startDate = ""
+	}
+	if startDate != "" {
+		if _, err := time.Parse(time.RFC3339, startDate); err != nil {
+			if _, err2 := time.Parse("2006-01-02", startDate); err2 != nil {
+				c.JSON(http.StatusBadRequest, dto.ErrorResponse("Invalid startDate format. Expected RFC3339 or YYYY-MM-DD"))
+				return
+			}
+		}
+	}
+
+	endDate := strings.TrimSpace(c.Query("endDate"))
+	if endDate == "undefined" || endDate == "null" {
+		endDate = ""
+	}
+	if endDate != "" {
+		if _, err := time.Parse(time.RFC3339, endDate); err != nil {
+			if _, err2 := time.Parse("2006-01-02", endDate); err2 != nil {
+				c.JSON(http.StatusBadRequest, dto.ErrorResponse("Invalid endDate format. Expected RFC3339 or YYYY-MM-DD"))
+				return
+			}
+		}
+	}
+
 	filter := repository.TransactionFilter{
-		StartDate: c.Query("startDate"),
-		EndDate:   c.Query("endDate"),
+		StartDate: startDate,
+		EndDate:   endDate,
 		Type:      typeFilter,
 		AccountID: accountIDStr,
 		Search:    c.Query("search"),

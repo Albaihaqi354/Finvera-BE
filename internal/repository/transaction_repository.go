@@ -54,10 +54,10 @@ func (r *transactionRepository) GetByUserID(userID uuid.UUID, page, limit int, f
 	// Always scope by the authenticated user's ID first
 	query := r.db.Where("transactions.user_id = ?", userID)
 
-	if filter.StartDate != "" {
+	if filter.StartDate != "" && filter.StartDate != "undefined" && filter.StartDate != "null" {
 		query = query.Where("transactions.date >= ?", filter.StartDate)
 	}
-	if filter.EndDate != "" {
+	if filter.EndDate != "" && filter.EndDate != "undefined" && filter.EndDate != "null" {
 		query = query.Where("transactions.date <= ?", filter.EndDate)
 	}
 	// Type is already validated as oneof=income,expense,transfer by the handler binding
