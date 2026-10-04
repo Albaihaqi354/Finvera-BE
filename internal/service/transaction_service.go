@@ -128,50 +128,52 @@ func (s *transactionService) validateTransactionRequest(
 
 // ── Balance helpers ───────────────────────────────────────────────────────────
 
-func applyBalance(tx *gorm.DB, txType string, amount float64, account, targetAccount *models.Account) error {
+func applyBalance(tx *gorm.DB, txType string, amount float64, accountID uuid.UUID, targetAccountID *uuid.UUID) error {
 	switch txType {
 	case "income":
-		account.Balance += amount
-		return tx.Save(account).Error
+		return tx.Model(&models.Account{}).
+			Where("id = ?", accountID).
+			Update("balance", gorm.Expr("balance + ?", amount)).Error
 	case "expense":
-		account.Balance -= amount
-		return tx.Save(account).Error
+		return tx.Model(&models.Account{}).
+			Where("id = ?", accountID).
+			Update("balance", gorm.Expr("balance - ?", amount)).Error
 	case "transfer":
-		account.Balance -= amount
-		targetAccount.Balance += amount
-		if err := tx.Save(account).Error; err != nil {
+		if targetAccountID == nil {
+			return apperrors.NewBadRequest("targetAccountId is required for transfer transactions")
+		}
+		if err := tx.Model(&models.Account{}).
+			Where("id = ?", accountID).
+			Update("balance", gorm.Expr("balance - ?", amount)).Error; err != nil {
 			return err
 		}
-		return tx.Save(targetAccount).Error
+		return tx.Model(&models.Account{}).
+			Where("id = ?", *targetAccountID).
+			Update("balance", gorm.Expr("balance + ?", amount)).Error
 	}
 	return nil
 }
 
 func (s *transactionService) revertBalance(tx *gorm.DB, transaction *models.Transaction) error {
-	account := transaction.Account
 	switch transaction.Type {
 	case "income":
-		account.Balance -= transaction.Amount
-		return tx.Save(&account).Error
+		return tx.Model(&models.Account{}).
+			Where("id = ?", transaction.AccountID).
+			Update("balance", gorm.Expr("balance - ?", transaction.Amount)).Error
 	case "expense":
-		account.Balance += transaction.Amount
-		return tx.Save(&account).Error
+		return tx.Model(&models.Account{}).
+			Where("id = ?", transaction.AccountID).
+			Update("balance", gorm.Expr("balance + ?", transaction.Amount)).Error
 	case "transfer":
-		account.Balance += transaction.Amount
-		if err := tx.Save(&account).Error; err != nil {
+		if err := tx.Model(&models.Account{}).
+			Where("id = ?", transaction.AccountID).
+			Update("balance", gorm.Expr("balance + ?", transaction.Amount)).Error; err != nil {
 			return err
 		}
-		if transaction.TargetAccount != nil {
-			ta := *transaction.TargetAccount
-			ta.Balance -= transaction.Amount
-			return tx.Save(&ta).Error
-		} else if transaction.TargetAccountID != nil {
-			var ta models.Account
-			if err := tx.First(&ta, "id = ?", *transaction.TargetAccountID).Error; err != nil {
-				return err
-			}
-			ta.Balance -= transaction.Amount
-			return tx.Save(&ta).Error
+		if transaction.TargetAccountID != nil {
+			return tx.Model(&models.Account{}).
+				Where("id = ?", *transaction.TargetAccountID).
+				Update("balance", gorm.Expr("balance - ?", transaction.Amount)).Error
 		}
 	}
 	return nil
@@ -194,12 +196,13 @@ func (s *transactionService) CreateTransaction(userID uuid.UUID, req dto.Transac
 }
 
 func (s *transactionService) CreateTransactionWithTx(tx *gorm.DB, userID uuid.UUID, req dto.TransactionRequest) (*dto.TransactionResponse, error) {
-	account, targetAccount, tags, err := s.validateTransactionRequest(userID, req)
+	account, _, tags, err := s.validateTransactionRequest(userID, req)
 	if err != nil {
 		return nil, err
 	}
 
 	transaction := &models.Transaction{
+		ID:              uuid.New(),
 		UserID:          userID,
 		Type:            req.Type,
 		Amount:          req.Amount,
@@ -215,14 +218,11 @@ func (s *transactionService) CreateTransactionWithTx(tx *gorm.DB, userID uuid.UU
 	if err := s.repo.CreateWithTx(tx, transaction); err != nil {
 		return nil, err
 	}
-	if err := applyBalance(tx, req.Type, req.Amount, account, targetAccount); err != nil {
+	if err := applyBalance(tx, req.Type, req.Amount, req.AccountID, req.TargetAccountID); err != nil {
 		return nil, err
 	}
 
-	// We cannot reload reliably in a transaction if we use s.repo.GetByID because
-	// GetByID might use the global db instead of tx.
-	// But let's assume we return the mapped transaction for now.
-	// We can manually fetch using tx:
+	// Reload transaction within tx to get updated account balance
 	var reloaded models.Transaction
 	if err := tx.Preload("Account").Preload("TargetAccount").Preload("Category").Preload("Tags").First(&reloaded, "id = ?", transaction.ID).Error; err != nil {
 		return nil, err
@@ -262,14 +262,14 @@ func (s *transactionService) UpdateTransaction(userID, transactionID uuid.UUID, 
 		return nil, apperrors.NewNotFound("transaction not found")
 	}
 
-	account, targetAccount, tags, err := s.validateTransactionRequest(userID, req)
+	account, _, tags, err := s.validateTransactionRequest(userID, req)
 	if err != nil {
 		return nil, err
 	}
 
 	db := s.repo.GetDB()
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		// 1. Revert old balances
+		// 1. Revert old balances atomically
 		if err := s.revertBalance(tx, transaction); err != nil {
 			return err
 		}
@@ -290,8 +290,8 @@ func (s *transactionService) UpdateTransaction(userID, transactionID uuid.UUID, 
 		if err := tx.Save(transaction).Error; err != nil {
 			return err
 		}
-		// 4. Apply new balances
-		return applyBalance(tx, req.Type, req.Amount, account, targetAccount)
+		// 4. Apply new balances atomically
+		return applyBalance(tx, req.Type, req.Amount, req.AccountID, req.TargetAccountID)
 	}); err != nil {
 		return nil, err
 	}

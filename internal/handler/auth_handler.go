@@ -79,6 +79,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	isSecure := h.cfg.IsProduction()
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("finvera_token", token, 3600*24*7, "/", "", isSecure, true)
+
 	c.JSON(http.StatusOK, dto.SuccessResponse("Login successful", gin.H{
 		"token": token,
 	}))
@@ -93,29 +97,40 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // @Success      200   {object}  dto.Response
 // @Router       /auth/logout [post]
 func (h *AuthHandler) Logout(c *gin.Context) {
-	authHeader := c.GetHeader("Authorization")
-	if authHeader != "" {
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) == 2 && parts[0] == "Bearer" {
-			tokenString := parts[1]
-			
-			// Parse without validation just to extract expiration claim
-			token, _, _ := new(jwt.Parser).ParseUnverified(tokenString, jwt.MapClaims{})
-			var expTime time.Time
-			if token != nil {
-				if claims, ok := token.Claims.(jwt.MapClaims); ok {
-					if exp, ok := claims["exp"].(float64); ok {
-						expTime = time.Unix(int64(exp), 0)
-					}
-				}
+	var tokenString string
+
+	// Try reading token from cookie or header for revoking
+	if cookieToken, err := c.Cookie("finvera_token"); err == nil && cookieToken != "" {
+		tokenString = cookieToken
+	} else {
+		authHeader := c.GetHeader("Authorization")
+		if authHeader != "" {
+			parts := strings.SplitN(authHeader, " ", 2)
+			if len(parts) == 2 && parts[0] == "Bearer" {
+				tokenString = parts[1]
 			}
-			if expTime.IsZero() {
-				expTime = time.Now().Add(24 * time.Hour)
-			}
-			
-			blacklist.Add(tokenString, expTime)
 		}
 	}
+
+	if tokenString != "" {
+		token, _, _ := new(jwt.Parser).ParseUnverified(tokenString, jwt.MapClaims{})
+		var expTime time.Time
+		if token != nil {
+			if claims, ok := token.Claims.(jwt.MapClaims); ok {
+				if exp, ok := claims["exp"].(float64); ok {
+					expTime = time.Unix(int64(exp), 0)
+				}
+			}
+		}
+		if expTime.IsZero() {
+			expTime = time.Now().Add(24 * time.Hour)
+		}
+		blacklist.Add(tokenString, expTime)
+	}
+
+	// Clear cookie
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("finvera_token", "", -1, "/", "", h.cfg.IsProduction(), true)
 
 	c.JSON(http.StatusOK, dto.SuccessResponse("Logout successful", nil))
 }

@@ -16,21 +16,27 @@ import (
 // It sets "userId" (string UUID) in the Gin context for downstream handlers.
 func AuthMiddleware(secret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, dto.ErrorResponse("Authorization header is required"))
+		var tokenString string
+
+		// 1. Check HttpOnly cookie first
+		if cookieToken, err := c.Cookie("finvera_token"); err == nil && cookieToken != "" {
+			tokenString = cookieToken
+		} else {
+			// 2. Fallback to Authorization Bearer header
+			authHeader := c.GetHeader("Authorization")
+			if authHeader != "" {
+				parts := strings.SplitN(authHeader, " ", 2)
+				if len(parts) == 2 && parts[0] == "Bearer" {
+					tokenString = parts[1]
+				}
+			}
+		}
+
+		if tokenString == "" {
+			c.JSON(http.StatusUnauthorized, dto.ErrorResponse("Authentication token is required"))
 			c.Abort()
 			return
 		}
-
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || parts[0] != "Bearer" {
-			c.JSON(http.StatusUnauthorized, dto.ErrorResponse("Authorization header format must be: Bearer {token}"))
-			c.Abort()
-			return
-		}
-
-		tokenString := parts[1]
 
 		if blacklist.IsBlacklisted(tokenString) {
 			c.JSON(http.StatusUnauthorized, dto.ErrorResponse("Token has been revoked"))
