@@ -1,9 +1,14 @@
 package database
 
 import (
+	"context"
 	"log"
+	"net"
 	"os"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"finvera-be/internal/config"
 	"finvera-be/internal/models"
@@ -30,7 +35,24 @@ func ConnectDB(cfg *config.Config) *gorm.DB {
 		gormLogLevel = logger.Info
 	}
 
-	db, err := gorm.Open(postgres.Open(cfg.DBDSN), &gorm.Config{
+	pgxConfig, err := pgx.ParseConfig(cfg.DBDSN)
+	if err != nil {
+		log.Fatalf("Failed to parse database DSN: %v", err)
+	}
+
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			dialer := &net.Dialer{Timeout: 5 * time.Second}
+			return dialer.DialContext(ctx, "udp", "8.8.8.8:53")
+		},
+	}
+
+	pgxConfig.LookupFunc = resolver.LookupHost
+
+	db, err := gorm.Open(postgres.New(postgres.Config{
+		Conn: stdlib.OpenDB(*pgxConfig),
+	}), &gorm.Config{
 		Logger: logger.Default.LogMode(gormLogLevel),
 	})
 	if err != nil {
@@ -62,6 +84,8 @@ func ConnectDB(cfg *config.Config) *gorm.DB {
 			&models.Transaction{},
 			&models.ScheduledTransaction{},
 			&models.JWTBlacklist{},
+			&models.FinancialGoal{},
+			&models.Budget{},
 		)
 		if err != nil {
 			log.Fatalf("Failed to run migrations: %v", err)

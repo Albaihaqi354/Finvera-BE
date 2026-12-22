@@ -35,6 +35,8 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 	tagRepo := repository.NewTagRepository(db)
 	transactionRepo := repository.NewTransactionRepository(db)
 	scheduledRepo := repository.NewScheduledTransactionRepository(db)
+	goalRepo := repository.NewGoalRepository(db)
+	budgetRepo := repository.NewBudgetRepository(db)
 
 	// Services
 	authService := service.NewAuthService(userRepo)
@@ -44,6 +46,9 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 	tagService := service.NewTagService(tagRepo)
 	transactionService := service.NewTransactionService(transactionRepo, accountRepo, categoryRepo, tagRepo)
 	scheduledService := service.NewScheduledTransactionService(scheduledRepo, accountRepo, categoryRepo)
+	goalService := service.NewGoalService(goalRepo)
+	budgetService := service.NewBudgetService(budgetRepo, categoryRepo)
+	healthService := service.NewFinancialHealthService(db)
 
 	// Handlers
 	authHandler := handler.NewAuthHandler(authService, cfg)
@@ -53,6 +58,9 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 	tagHandler := handler.NewTagHandler(tagService)
 	transactionHandler := handler.NewTransactionHandler(transactionService)
 	scheduledHandler := handler.NewScheduledTransactionHandler(scheduledService)
+	goalHandler := handler.NewGoalHandler(goalService)
+	budgetHandler := handler.NewBudgetHandler(budgetService)
+	healthHandler := handler.NewFinancialHealthHandler(healthService)
 
 	// ─── Rate Limiters ────────────────────────────────────────────────────
 	// Auth endpoints: max 10 requests per minute per IP (brute force protection)
@@ -135,6 +143,30 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 				scheduled.PUT("/:id", scheduledHandler.UpdateScheduled)
 				scheduled.DELETE("/:id", scheduledHandler.DeleteScheduled)
 			}
+
+			// Financial Goals
+			goals := protected.Group("/goals")
+			{
+				goals.POST("", goalHandler.CreateGoal)
+				goals.GET("", goalHandler.GetGoals)
+				goals.GET("/:id", goalHandler.GetGoalByID)
+				goals.PUT("/:id", goalHandler.UpdateGoal)
+				goals.PATCH("/:id/deposit", goalHandler.DepositGoal)
+				goals.DELETE("/:id", goalHandler.DeleteGoal)
+			}
+
+			// Budgets
+			budgets := protected.Group("/budgets")
+			{
+				budgets.POST("", budgetHandler.CreateBudget)
+				budgets.GET("", budgetHandler.GetBudgets)
+				budgets.GET("/summary", budgetHandler.GetSummary)
+				budgets.PUT("/:id", budgetHandler.UpdateBudget)
+				budgets.DELETE("/:id", budgetHandler.DeleteBudget)
+			}
+
+			// Financial Health
+			protected.GET("/financial-health", healthHandler.GetHealth)
 		}
 	}
 

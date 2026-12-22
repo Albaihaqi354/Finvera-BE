@@ -129,3 +129,52 @@ type UpdateScheduledRequest struct {
 	NextRun         time.Time  `json:"nextRun"         binding:"required"`
 	IsActive        bool       `json:"isActive"`
 }
+
+// ── Financial Goal ────────────────────────────────────────────────────────────
+
+type CreateGoalRequest struct {
+	Name          string   `json:"name"          binding:"required,max=150"`
+	Description   string   `json:"description"   binding:"max=500"`
+	Category      string   `json:"category"      binding:"omitempty,oneof=emergency_fund vacation wedding vehicle house education retirement business other"`
+	TargetAmount  float64  `json:"targetAmount"  binding:"required,gt=0"`
+	CurrentAmount float64  `json:"currentAmount" binding:"min=0"`
+	Currency      string   `json:"currency"      binding:"omitempty,max=10"`
+	TargetDate    *string  `json:"targetDate"`  // "YYYY-MM-DD" or null
+	Priority      int      `json:"priority"     binding:"omitempty,oneof=1 2 3"`
+	Note          string   `json:"note"         binding:"max=500"`
+}
+
+type UpdateGoalRequest struct {
+	Name          string   `json:"name"          binding:"required,max=150"`
+	Description   string   `json:"description"   binding:"max=500"`
+	Category      string   `json:"category"      binding:"omitempty,oneof=emergency_fund vacation wedding vehicle house education retirement business other"`
+	TargetAmount  float64  `json:"targetAmount"  binding:"required,gt=0"`
+	CurrentAmount float64  `json:"currentAmount" binding:"min=0"`
+	Currency      string   `json:"currency"      binding:"omitempty,max=10"`
+	TargetDate    *string  `json:"targetDate"`
+	Priority      int      `json:"priority"     binding:"omitempty,oneof=1 2 3"`
+	Status        string   `json:"status"       binding:"omitempty,oneof=active completed cancelled"`
+	Note          string   `json:"note"         binding:"max=500"`
+}
+
+// DepositGoalRequest lets the frontend update CurrentAmount directly
+// (positive = add, negative = subtract).
+type DepositGoalRequest struct {
+	Amount float64 `json:"amount" binding:"required"`
+}
+
+// ── Budget ────────────────────────────────────────────────────────────────────
+
+type CreateBudgetRequest struct {
+	CategoryID uuid.UUID `json:"categoryId" binding:"required"`
+	Amount     float64   `json:"amount"     binding:"required,gt=0"`
+	Currency   string    `json:"currency"   binding:"omitempty,max=10"`
+	Year       int       `json:"year"       binding:"required,min=2000,max=2200"`
+	Note       string    `json:"note"       binding:"max=500"`
+}
+
+type UpdateBudgetRequest struct {
+	Amount   float64 `json:"amount"   binding:"required,gt=0"`
+	Currency string  `json:"currency" binding:"omitempty,max=10"`
+	Note     string  `json:"note"     binding:"max=500"`
+}
