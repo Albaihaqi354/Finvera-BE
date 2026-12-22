@@ -1,9 +1,7 @@
 package database
 
 import (
-	"context"
 	"log"
-	"net"
 	"os"
 	"time"
 
@@ -40,15 +38,8 @@ func ConnectDB(cfg *config.Config) *gorm.DB {
 		log.Fatalf("Failed to parse database DSN: %v", err)
 	}
 
-	resolver := &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			dialer := &net.Dialer{Timeout: 5 * time.Second}
-			return dialer.DialContext(ctx, "udp", "8.8.8.8:53")
-		},
-	}
-
-	pgxConfig.LookupFunc = resolver.LookupHost
+	// Use the system/container DNS resolver (Docker injects 127.0.0.11 internally).
+	// Do NOT override with a custom resolver — it breaks Docker service-name resolution.
 
 	db, err := gorm.Open(postgres.New(postgres.Config{
 		Conn: stdlib.OpenDB(*pgxConfig),
