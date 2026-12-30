@@ -4,6 +4,7 @@ import (
 	"errors"
 	"finvera-be/internal/dto"
 	"finvera-be/internal/repository"
+	"finvera-be/pkg/utils"
 
 	"github.com/google/uuid"
 )
@@ -12,6 +13,7 @@ type UserService interface {
 	GetProfile(userID uuid.UUID) (*dto.UserResponse, error)
 	UpdateProfile(userID uuid.UUID, req dto.UpdateUserRequest) (*dto.UserResponse, error)
 	UpdateSettings(userID uuid.UUID, req dto.UpdateSettingsRequest) (*dto.UserResponse, error)
+	ChangePassword(userID uuid.UUID, req dto.ChangePasswordRequest) error
 }
 
 type userService struct {
@@ -114,4 +116,32 @@ func (s *userService) UpdateSettings(userID uuid.UUID, req dto.UpdateSettingsReq
 		DefaultCurrency: user.DefaultCurrency,
 		Theme:           user.Theme,
 	}, nil
+}
+
+// ChangePassword validates the current password and replaces it with a new hash.
+// The caller (handler) is responsible for blacklisting the current token after success
+// so the user is forced to log in again with the new password.
+func (s *userService) ChangePassword(userID uuid.UUID, req dto.ChangePasswordRequest) error {
+	user, err := s.repo.GetUserByID(userID.String())
+	if err != nil || user == nil {
+		return errors.New("user not found")
+	}
+
+	// Verify current password — do NOT trim (matches login behaviour)
+	if !utils.CheckPasswordHash(req.CurrentPassword, user.PasswordHash) {
+		return errors.New("current password is incorrect")
+	}
+
+	// Reject if new password is the same as the current one
+	if utils.CheckPasswordHash(req.NewPassword, user.PasswordHash) {
+		return errors.New("new password must be different from current password")
+	}
+
+	newHash, err := utils.HashPassword(req.NewPassword)
+	if err != nil {
+		return err
+	}
+
+	user.PasswordHash = newHash
+	return s.repo.UpdateUser(user)
 }

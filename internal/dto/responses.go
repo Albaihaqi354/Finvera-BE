@@ -158,3 +158,34 @@ type FinancialHealthResponse struct {
 		Solvability  RatioItem `json:"solvability"`
 	} `json:"ratios"`
 }
+
+// ── Transaction Summary ───────────────────────────────────────────────────────
+
+type MonthlyTotals struct {
+	Year    int     `json:"year"`
+	Month   int     `json:"month"`
+	Label   string  `json:"label"` // "Jan", "Feb", ...
+	Income  float64 `json:"income"`
+	Expense float64 `json:"expense"`
+}
+
+type TransactionSummaryResponse struct {
+	TotalIncome  float64         `json:"totalIncome"`
+	TotalExpense float64         `json:"totalExpense"`
+	NetFlow      float64         `json:"netFlow"`
+	Monthly      []MonthlyTotals `json:"monthly"` // last 12 months
+}
+
+type TemplateResponse struct {
+	ID              uuid.UUID        `json:"id"`
+	TemplateName    string           `json:"templateName"`
+	Type            string           `json:"type"`
+	Amount          *float64         `json:"amount"`
+	Account         AccountResponse  `json:"account"`
+	TargetAccount   *AccountResponse `json:"targetAccount,omitempty"`
+	Category        CategoryResponse `json:"category"`
+	Note            string           `json:"note"`
+	Tags            []TagResponse    `json:"tags"`
+	CreatedAt       time.Time        `json:"createdAt"`
+	UpdatedAt       time.Time        `json:"updatedAt"`
+}

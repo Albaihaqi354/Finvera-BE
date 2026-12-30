@@ -5,6 +5,7 @@ import (
 	"finvera-be/internal/models"
 	"finvera-be/internal/repository"
 	"finvera-be/pkg/apperrors"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -17,6 +18,7 @@ type TransactionService interface {
 	GetTransactionByID(userID, transactionID uuid.UUID) (*dto.TransactionResponse, error)
 	UpdateTransaction(userID, transactionID uuid.UUID, req dto.TransactionRequest) (*dto.TransactionResponse, error)
 	DeleteTransaction(userID, transactionID uuid.UUID) error
+	GetSummary(userID uuid.UUID, months int) (*dto.TransactionSummaryResponse, error)
 }
 
 type transactionService struct {
@@ -322,4 +324,69 @@ func (s *transactionService) DeleteTransaction(userID, transactionID uuid.UUID) 
 		}
 		return s.repo.DeleteWithTx(tx, transactionID)
 	})
+}
+
+// GetSummary computes income/expense totals and monthly breakdown entirely in the
+// database — no rows are loaded into application memory.
+func (s *transactionService) GetSummary(userID uuid.UUID, months int) (*dto.TransactionSummaryResponse, error) {
+	if months <= 0 {
+		months = 12
+	}
+
+	db := s.repo.GetDB()
+	cutoff := time.Now().UTC().AddDate(0, -months, 0)
+
+	type row struct {
+		Year    int
+		Month   int
+		Income  float64
+		Expense float64
+	}
+
+	var rows []row
+	err := db.Raw(`
+		SELECT
+			EXTRACT(YEAR  FROM date)::int AS year,
+			EXTRACT(MONTH FROM date)::int AS month,
+			COALESCE(SUM(CASE WHEN type = 'income'  THEN amount ELSE 0 END), 0) AS income,
+			COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expense
+		FROM transactions
+		WHERE user_id = ?
+		  AND type    != 'transfer'
+		  AND date    >= ?
+		  AND deleted_at IS NULL
+		GROUP BY EXTRACT(YEAR FROM date), EXTRACT(MONTH FROM date)
+		ORDER BY year ASC, month ASC
+	`, userID, cutoff).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	monthNames := [...]string{"", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+
+	var totalIncome, totalExpense float64
+	monthly := make([]dto.MonthlyTotals, 0, len(rows))
+	for _, r := range rows {
+		totalIncome += r.Income
+		totalExpense += r.Expense
+		label := ""
+		if r.Month >= 1 && r.Month <= 12 {
+			label = monthNames[r.Month]
+		}
+		monthly = append(monthly, dto.MonthlyTotals{
+			Year:    r.Year,
+			Month:   r.Month,
+			Label:   label,
+			Income:  r.Income,
+			Expense: r.Expense,
+		})
+	}
+
+	return &dto.TransactionSummaryResponse{
+		TotalIncome:  totalIncome,
+		TotalExpense: totalExpense,
+		NetFlow:      totalIncome - totalExpense,
+		Monthly:      monthly,
+	}, nil
 }

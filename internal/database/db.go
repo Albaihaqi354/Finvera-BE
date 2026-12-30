@@ -77,6 +77,7 @@ func ConnectDB(cfg *config.Config) *gorm.DB {
 			&models.JWTBlacklist{},
 			&models.FinancialGoal{},
 			&models.Budget{},
+			&models.Template{},
 		)
 		if err != nil {
 			log.Fatalf("Failed to run migrations: %v", err)

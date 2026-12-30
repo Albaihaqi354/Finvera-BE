@@ -178,3 +178,34 @@ type UpdateBudgetRequest struct {
 	Currency string  `json:"currency" binding:"omitempty,max=10"`
 	Note     string  `json:"note"     binding:"max=500"`
 }
+
+// ── Change Password ───────────────────────────────────────────────────────────
+
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword" binding:"required"`
+	NewPassword     string `json:"newPassword"     binding:"required,min=8,max=128"`
+}
+
+// ── Template ──────────────────────────────────────────────────────────────────
+
+type CreateTemplateRequest struct {
+	TemplateName    string      `json:"templateName"    binding:"required,max=150"`
+	Type            string      `json:"type"            binding:"required,oneof=income expense transfer"`
+	Amount          *float64    `json:"amount"`          // optional
+	AccountID       uuid.UUID   `json:"accountId"       binding:"required"`
+	TargetAccountID *uuid.UUID  `json:"targetAccountId"`
+	CategoryID      uuid.UUID   `json:"categoryId"      binding:"required"`
+	Note            string      `json:"note"            binding:"max=500"`
+	TagIDs          []uuid.UUID `json:"tagIds"`
+}
+
+type UpdateTemplateRequest struct {
+	TemplateName    string      `json:"templateName"    binding:"required,max=150"`
+	Type            string      `json:"type"            binding:"required,oneof=income expense transfer"`
+	Amount          *float64    `json:"amount"`
+	AccountID       uuid.UUID   `json:"accountId"       binding:"required"`
+	TargetAccountID *uuid.UUID  `json:"targetAccountId"`
+	CategoryID      uuid.UUID   `json:"categoryId"      binding:"required"`
+	Note            string      `json:"note"            binding:"max=500"`
+	TagIDs          []uuid.UUID `json:"tagIds"`
+}

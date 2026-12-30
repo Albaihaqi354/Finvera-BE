@@ -37,6 +37,7 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 	scheduledRepo := repository.NewScheduledTransactionRepository(db)
 	goalRepo := repository.NewGoalRepository(db)
 	budgetRepo := repository.NewBudgetRepository(db)
+	templateRepo := repository.NewTemplateRepository(db)
 
 	// Services
 	authService := service.NewAuthService(userRepo)
@@ -49,10 +50,11 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 	goalService := service.NewGoalService(goalRepo)
 	budgetService := service.NewBudgetService(budgetRepo, categoryRepo)
 	healthService := service.NewFinancialHealthService(db)
+	templateService := service.NewTemplateService(templateRepo, accountRepo, categoryRepo, tagRepo)
 
 	// Handlers
 	authHandler := handler.NewAuthHandler(authService, cfg)
-	userHandler := handler.NewUserHandler(userService)
+	userHandler := handler.NewUserHandler(userService, cfg)
 	accountHandler := handler.NewAccountHandler(accountService)
 	categoryHandler := handler.NewCategoryHandler(categoryService)
 	tagHandler := handler.NewTagHandler(tagService)
@@ -61,6 +63,7 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 	goalHandler := handler.NewGoalHandler(goalService)
 	budgetHandler := handler.NewBudgetHandler(budgetService)
 	healthHandler := handler.NewFinancialHealthHandler(healthService)
+	templateHandler := handler.NewTemplateHandler(templateService)
 
 	// ─── Rate Limiters ────────────────────────────────────────────────────
 	// Auth endpoints: max 10 requests per minute per IP (brute force protection)
@@ -92,6 +95,7 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 				users.GET("/me", userHandler.GetProfile)
 				users.PUT("/me", userHandler.UpdateProfile)
 				users.PATCH("/me/settings", userHandler.UpdateSettings)
+				users.PUT("/me/password", userHandler.ChangePassword)
 			}
 
 			// Accounts
@@ -127,6 +131,7 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 			// Transactions
 			transactions := protected.Group("/transactions")
 			{
+				transactions.GET("/summary", transactionHandler.GetSummary)
 				transactions.POST("", transactionHandler.CreateTransaction)
 				transactions.GET("", transactionHandler.GetTransactions)
 				transactions.GET("/:id", transactionHandler.GetTransactionByID)
@@ -167,6 +172,16 @@ func SetupRouter(r *gin.Engine, db *gorm.DB, cfg *config.Config) *cron.CronServi
 
 			// Financial Health
 			protected.GET("/financial-health", healthHandler.GetHealth)
+
+			// Templates
+			templates := protected.Group("/templates")
+			{
+				templates.POST("", templateHandler.CreateTemplate)
+				templates.GET("", templateHandler.GetTemplates)
+				templates.GET("/:id", templateHandler.GetTemplateByID)
+				templates.PUT("/:id", templateHandler.UpdateTemplate)
+				templates.DELETE("/:id", templateHandler.DeleteTemplate)
+			}
 		}
 	}
 

@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -279,4 +280,36 @@ func (h *TransactionHandler) DeleteTransaction(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, dto.SuccessResponse("Transaction deleted successfully", nil))
+}
+
+// @Summary Get transaction summary (aggregated totals)
+// @Description Returns income/expense totals and monthly breakdown computed in DB.
+//              Designed to replace loading 1000 rows into the frontend for aggregation.
+// @Tags Transactions
+// @Produce json
+// @Security BearerAuth
+// @Param months query int false "Number of past months to include (default: 12)"
+// @Success 200 {object} dto.Response
+// @Router /transactions/summary [get]
+func (h *TransactionHandler) GetSummary(c *gin.Context) {
+	userID, ok := getUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse("Invalid or missing user ID in token"))
+		return
+	}
+
+	months := 12
+	if m := c.Query("months"); m != "" {
+		if parsed, err := strconv.Atoi(m); err == nil && parsed > 0 && parsed <= 60 {
+			months = parsed
+		}
+	}
+
+	summary, err := h.transactionService.GetSummary(userID, months)
+	if err != nil {
+		handleServiceError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, dto.SuccessResponse("Summary retrieved successfully", summary))
 }
