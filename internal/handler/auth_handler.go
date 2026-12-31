@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"finvera-be/internal/dto"
 	"finvera-be/internal/service"
 	"finvera-be/pkg/blacklist"
+	"finvera-be/pkg/utils"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -22,7 +24,6 @@ type AuthHandler struct {
 func NewAuthHandler(authService service.AuthService, cfg *config.Config) *AuthHandler {
 	return &AuthHandler{authService, cfg}
 }
-
 
 // Register godoc
 // @Summary      Registrasi user baru
@@ -81,7 +82,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	isSecure := h.cfg.IsProduction()
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie("finvera_token", token, 3600*24*7, "/", "", isSecure, true)
+	c.SetCookie("finvera_token", token, int(utils.AccessTokenDuration.Seconds()), "/", "", isSecure, true)
 
 	c.JSON(http.StatusOK, dto.SuccessResponse("Login successful", gin.H{
 		"token": token,
@@ -113,19 +114,23 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 
 	if tokenString != "" {
-		token, _, _ := new(jwt.Parser).ParseUnverified(tokenString, jwt.MapClaims{})
-		var expTime time.Time
-		if token != nil {
+		// Verify signature before blacklisting so unauthenticated callers cannot pollute the blacklist
+		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+			}
+			return []byte(h.cfg.JWTSecret), nil
+		})
+		if err == nil && token != nil && token.Valid {
 			if claims, ok := token.Claims.(jwt.MapClaims); ok {
 				if exp, ok := claims["exp"].(float64); ok {
-					expTime = time.Unix(int64(exp), 0)
+					expTime := time.Unix(int64(exp), 0)
+					if expTime.After(time.Now()) {
+						blacklist.Add(tokenString, expTime)
+					}
 				}
 			}
 		}
-		if expTime.IsZero() {
-			expTime = time.Now().Add(24 * time.Hour)
-		}
-		blacklist.Add(tokenString, expTime)
 	}
 
 	// Clear cookie

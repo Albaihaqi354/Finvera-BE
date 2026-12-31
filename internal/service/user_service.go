@@ -2,6 +2,8 @@ package service
 
 import (
 	"errors"
+	"strings"
+
 	"finvera-be/internal/dto"
 	"finvera-be/internal/repository"
 	"finvera-be/pkg/utils"
@@ -49,6 +51,12 @@ func (s *userService) UpdateProfile(userID uuid.UUID, req dto.UpdateUserRequest)
 	}
 	if user == nil {
 		return nil, errors.New("user not found")
+	}
+
+	req.Username = strings.TrimSpace(req.Username)
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	if len(req.Username) < 3 {
+		return nil, errors.New("username must be at least 3 characters")
 	}
 
 	// Check if username is already taken by someone else

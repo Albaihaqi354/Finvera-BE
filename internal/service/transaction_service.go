@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type TransactionService interface {
@@ -19,6 +20,8 @@ type TransactionService interface {
 	UpdateTransaction(userID, transactionID uuid.UUID, req dto.TransactionRequest) (*dto.TransactionResponse, error)
 	DeleteTransaction(userID, transactionID uuid.UUID) error
 	GetSummary(userID uuid.UUID, months int) (*dto.TransactionSummaryResponse, error)
+	GetRangeSummary(userID uuid.UUID, startDate, endDate string) (income, expense float64, err error)
+	GetCategoryAggregation(userID uuid.UUID, startDate, endDate, txType string) (*dto.CategoryAggResponse, error)
 }
 
 type transactionService struct {
@@ -256,14 +259,6 @@ func (s *transactionService) GetTransactionByID(userID, transactionID uuid.UUID)
 }
 
 func (s *transactionService) UpdateTransaction(userID, transactionID uuid.UUID, req dto.TransactionRequest) (*dto.TransactionResponse, error) {
-	transaction, err := s.repo.GetByID(transactionID)
-	if err != nil {
-		return nil, err
-	}
-	if transaction.UserID != userID {
-		return nil, apperrors.NewNotFound("transaction not found")
-	}
-
 	account, _, tags, err := s.validateTransactionRequest(userID, req)
 	if err != nil {
 		return nil, err
@@ -271,12 +266,21 @@ func (s *transactionService) UpdateTransaction(userID, transactionID uuid.UUID, 
 
 	db := s.repo.GetDB()
 	if err := db.Transaction(func(tx *gorm.DB) error {
+		// Read and lock the row inside the transaction to prevent concurrent double-revert/apply
+		var transaction models.Transaction
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&transaction, "id = ?", transactionID).Error; err != nil {
+			return err
+		}
+		if transaction.UserID != userID {
+			return apperrors.NewNotFound("transaction not found")
+		}
+
 		// 1. Revert old balances atomically
-		if err := s.revertBalance(tx, transaction); err != nil {
+		if err := s.revertBalance(tx, &transaction); err != nil {
 			return err
 		}
 		// 2. Clear old many2many tags
-		if err := tx.Model(transaction).Association("Tags").Clear(); err != nil {
+		if err := tx.Model(&transaction).Association("Tags").Clear(); err != nil {
 			return err
 		}
 		// 3. Update fields
@@ -289,7 +293,7 @@ func (s *transactionService) UpdateTransaction(userID, transactionID uuid.UUID, 
 		transaction.Date = req.Date
 		transaction.Note = req.Note
 		transaction.Tags = tags
-		if err := tx.Save(transaction).Error; err != nil {
+		if err := tx.Save(&transaction).Error; err != nil {
 			return err
 		}
 		// 4. Apply new balances atomically
@@ -306,20 +310,21 @@ func (s *transactionService) UpdateTransaction(userID, transactionID uuid.UUID, 
 }
 
 func (s *transactionService) DeleteTransaction(userID, transactionID uuid.UUID) error {
-	transaction, err := s.repo.GetByID(transactionID)
-	if err != nil {
-		return err
-	}
-	if transaction.UserID != userID {
-		return apperrors.NewNotFound("transaction not found")
-	}
-
 	db := s.repo.GetDB()
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := s.revertBalance(tx, transaction); err != nil {
+		// Read and lock the row inside the transaction to prevent concurrent double-revert
+		var transaction models.Transaction
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&transaction, "id = ?", transactionID).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(transaction).Association("Tags").Clear(); err != nil {
+		if transaction.UserID != userID {
+			return apperrors.NewNotFound("transaction not found")
+		}
+
+		if err := s.revertBalance(tx, &transaction); err != nil {
+			return err
+		}
+		if err := tx.Model(&transaction).Association("Tags").Clear(); err != nil {
 			return err
 		}
 		return s.repo.DeleteWithTx(tx, transactionID)
@@ -388,5 +393,110 @@ func (s *transactionService) GetSummary(userID uuid.UUID, months int) (*dto.Tran
 		TotalExpense: totalExpense,
 		NetFlow:      totalIncome - totalExpense,
 		Monthly:      monthly,
+	}, nil
+}
+
+// GetRangeSummary computes income/expense totals for an arbitrary date range entirely in
+// the database. Used by the frontend to replace in-memory getTotalsForRange() calls that
+// only had access to the last 3 months of transactions.
+func (s *transactionService) GetRangeSummary(userID uuid.UUID, startDate, endDate string) (income, expense float64, err error) {
+	db := s.repo.GetDB()
+
+	type result struct {
+		Income  float64
+		Expense float64
+	}
+	var r result
+
+	query := db.Raw(`
+		SELECT
+			COALESCE(SUM(CASE WHEN type = 'income'  THEN amount ELSE 0 END), 0) AS income,
+			COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expense
+		FROM transactions
+		WHERE user_id    = ?
+		  AND type      != 'transfer'
+		  AND deleted_at IS NULL
+		  AND date      >= ?
+		  AND date      <= ?
+	`, userID, startDate, endDate)
+
+	if err := query.Scan(&r).Error; err != nil {
+		return 0, 0, err
+	}
+	return r.Income, r.Expense, nil
+}
+
+// GetCategoryAggregation returns total income/expense grouped by category for
+// a date range. Used by Statistics and Insights pages so they don't have to
+// load all transactions into the browser.
+func (s *transactionService) GetCategoryAggregation(userID uuid.UUID, startDate, endDate, txType string) (*dto.CategoryAggResponse, error) {
+	db := s.repo.GetDB()
+
+	type row struct {
+		CategoryID   string
+		CategoryName string
+		CategoryIcon string
+		Type         string
+		Total        float64
+	}
+
+	var rows []row
+	var err error
+	if txType != "" {
+		err = db.Raw(`
+			SELECT
+				c.id    AS category_id,
+				c.name  AS category_name,
+				c.icon  AS category_icon,
+				t.type  AS type,
+				COALESCE(SUM(t.amount), 0) AS total
+			FROM transactions t
+			JOIN categories c ON c.id = t.category_id
+			WHERE t.user_id    = ?
+			  AND t.deleted_at IS NULL
+			  AND t.date      >= ?
+			  AND t.date      <= ?
+			  AND t.type       = ?
+			GROUP BY c.id, c.name, c.icon, t.type
+			ORDER BY total DESC
+		`, userID, startDate, endDate, txType).Scan(&rows).Error
+	} else {
+		err = db.Raw(`
+			SELECT
+				c.id    AS category_id,
+				c.name  AS category_name,
+				c.icon  AS category_icon,
+				t.type  AS type,
+				COALESCE(SUM(t.amount), 0) AS total
+			FROM transactions t
+			JOIN categories c ON c.id = t.category_id
+			WHERE t.user_id    = ?
+			  AND t.deleted_at IS NULL
+			  AND t.date      >= ?
+			  AND t.date      <= ?
+			  AND t.type      != 'transfer'
+			GROUP BY c.id, c.name, c.icon, t.type
+			ORDER BY total DESC
+		`, userID, startDate, endDate).Scan(&rows).Error
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]dto.CategoryAggItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, dto.CategoryAggItem{
+			CategoryID:   r.CategoryID,
+			CategoryName: r.CategoryName,
+			CategoryIcon: r.CategoryIcon,
+			Type:         r.Type,
+			Total:        r.Total,
+		})
+	}
+
+	return &dto.CategoryAggResponse{
+		StartDate: startDate,
+		EndDate:   endDate,
+		Items:     items,
 	}, nil
 }

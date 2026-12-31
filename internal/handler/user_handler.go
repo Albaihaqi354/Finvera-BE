@@ -108,7 +108,7 @@ func (h *UserHandler) UpdateSettings(c *gin.Context) {
 
 	user, err := h.userService.UpdateSettings(userID, req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse(err.Error()))
+		handleServiceError(c, err)
 		return
 	}
 

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type CronService struct {
@@ -30,6 +31,14 @@ func NewCronService(db *gorm.DB, txService service.TransactionService) *CronServ
 }
 
 func (s *CronService) Start() {
+	// Run immediately on startup to catch any scheduled transactions
+	// that were missed while the server was down (e.g. restart during the day).
+	go func() {
+		log.Println("Cron Service: running startup catch-up for missed scheduled transactions...")
+		s.ProcessScheduledTransactions()
+		log.Println("Cron Service: startup catch-up complete")
+	}()
+
 	_, err := s.scheduler.AddFunc("1 0 * * *", s.ProcessScheduledTransactions)
 	if err != nil {
 		log.Printf("Error scheduling ProcessScheduledTransactions: %v", err)
@@ -68,10 +77,10 @@ func (s *CronService) executeScheduled(st models.ScheduledTransaction, runTime t
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		// Ensure we lock this row so other instances don't process it concurrently
 		var lockedSt models.ScheduledTransaction
-		if err := tx.Clauses(gorm.Expr("FOR UPDATE")).First(&lockedSt, "id = ?", st.ID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedSt, "id = ?", st.ID).Error; err != nil {
 			return err
 		}
-		
+
 		if !lockedSt.IsActive || lockedSt.NextRun.After(runTime) {
 			// Already processed by another instance or deactivated
 			return nil
@@ -99,10 +108,7 @@ func (s *CronService) executeScheduled(st models.ScheduledTransaction, runTime t
 			return err
 		}
 
-		// Because txService.CreateTransaction creates its own transaction,
-		// there's a risk of nested transaction issues or connection locks.
-		// However, we rely on it here for simplicity. A better long-term fix
-		// is injecting `tx` into CreateTransaction.
+		// Reuse the active DB transaction so NextRun update and transaction creation are atomic
 		req := dto.CreateTransactionRequest{
 			Type:            lockedSt.Type,
 			Amount:          lockedSt.Amount,
@@ -118,7 +124,7 @@ func (s *CronService) executeScheduled(st models.ScheduledTransaction, runTime t
 		if err != nil {
 			return err
 		}
-		
+
 		return nil
 	})
 

@@ -64,9 +64,9 @@ func (r *transactionRepository) GetByUserID(userID uuid.UUID, page, limit int, f
 	if filter.Type != "" {
 		query = query.Where("transactions.type = ?", filter.Type)
 	}
-	// AccountID is a valid UUID string — safe to use as a parameterized query
+	// AccountID is a valid UUID string — wrap OR in parentheses so user_id and other filters still apply
 	if filter.AccountID != "" {
-		query = query.Where("transactions.account_id = ? OR transactions.target_account_id = ?", filter.AccountID, filter.AccountID)
+		query = query.Where("(transactions.account_id = ? OR transactions.target_account_id = ?)", filter.AccountID, filter.AccountID)
 	}
 	// Search uses ILIKE with parameterized value — safe against injection
 	if filter.Search != "" {
